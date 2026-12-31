@@ -206,7 +206,42 @@ body,
 .header-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+}
+
+.basemap-switcher {
+  display: inline-flex;
+  align-items: center;
+  background: #e2e8f0;
+  padding: 2px 3px 2px 7px;
+  border-radius: 9px;
+  gap: 2px;
+}
+
+.basemap-icon {
+  color: var(--text-secondary);
+  margin-right: 3px;
+  flex-shrink: 0;
+}
+
+.basemap-switcher button {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.basemap-switcher button.active {
+  background: #ffffff;
+  color: var(--text-primary);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
 }
 
 .btn-ghost-sm {
@@ -225,6 +260,12 @@ body,
 
 .btn-ghost-sm:hover {
   background: #f1f5f9;
+}
+
+.btn-ghost-sm.active {
+  background: #eef2ff;
+  color: var(--accent);
+  border-color: rgba(79, 70, 229, 0.35);
 }
 
 .topic-banner {
@@ -620,12 +661,17 @@ body,
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   background: #0f172a;
+  display: flex;
+  justify-content: center;
 }
 
 .share-preview-img {
   display: block;
-  width: 100%;
+  max-width: 100%;
+  max-height: 58vh;
+  width: auto;
   height: auto;
+  object-fit: contain;
 }
 
 .share-hint {

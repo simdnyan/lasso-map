@@ -72,6 +72,11 @@ export interface ComparisonStats {
 export type HeatmapDisplayMode = 'hex' | 'smooth';
 
 /**
+ * ベースマップ（背景地図）の種別
+ */
+export type BaseMapId = 'gsi-pale' | 'gsi-std' | 'openfreemap' | 'gsi-photo';
+
+/**
  * 投稿処理の戻り値
  */
 export interface SubmitLassoResult {

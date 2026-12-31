@@ -1,18 +1,20 @@
 import { Download, Share2, X } from 'lucide-react';
-import { buildXShareUrl, downloadDataUrl } from '../lib/shareImage';
-import type { ComparisonStats, Topic } from '../types/lasso';
+import {
+  buildXShareUrl,
+  downloadDataUrl,
+  formatShareTitle,
+} from '../lib/shareImage';
+import type { Topic } from '../types/lasso';
 
 interface ShareModalProps {
   imageDataUrl: string;
   topic: Topic;
-  stats: ComparisonStats;
   onClose: () => void;
 }
 
 export function ShareModal({
   imageDataUrl,
   topic,
-  stats,
   onClose,
 }: ShareModalProps) {
   const handleDownload = () => {
@@ -20,13 +22,14 @@ export function ShareModal({
     downloadDataUrl(imageDataUrl, `lassomap-${safeName || 'result'}.png`);
   };
 
-  const xShareUrl = buildXShareUrl(topic, stats);
+  const shareTitle = formatShareTitle(topic.title);
+  const xShareUrl = buildXShareUrl(topic);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card share-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>結果を画像でシェア</h2>
+          <h2>{shareTitle}</h2>
           <button
             type="button"
             className="icon-btn"
@@ -40,13 +43,13 @@ export function ShareModal({
         <div className="share-preview-box">
           <img
             src={imageDataUrl}
-            alt={`${topic.title} の結果画像`}
+            alt={`${shareTitle} のシェア画像`}
             className="share-preview-img"
           />
         </div>
 
         <p className="share-hint">
-          画像を保存して X（Twitter）などの投稿に添付すると、自分の囲み線とみんなのヒートマップをそのまま共有できます。
+          画像を保存して X（Twitter）などの投稿に添付すると、あなたが囲った範囲をそのまま共有できます。
         </p>
 
         <div className="modal-actions">

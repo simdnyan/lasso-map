@@ -1,15 +1,12 @@
 import type { Polygon } from 'geojson';
 import {
   Camera,
-  Check,
   Compass,
-  Eye,
-  Flame,
   Hand,
-  Hexagon,
   Lasso,
+  Layers,
+  MapPin,
   RotateCcw,
-  Trash2,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -18,15 +15,11 @@ import {
   type MapInteractionMode,
 } from './components/LassoMapCanvas';
 import { ShareModal } from './components/ShareModal';
-import { calcAreaKm2, formatAreaKm2 } from './lib/geo';
+import { getLandmarksForTopic } from './data/landmarks';
+import { BASE_MAP_OPTIONS } from './lib/basemaps';
 import { generateShareImageDataUrl } from './lib/shareImage';
 import { topicRepository } from './repositories';
-import type {
-  ComparisonStats,
-  HeatmapDisplayMode,
-  Topic,
-  TopicCell,
-} from './types/lasso';
+import type { BaseMapId, Topic } from './types/lasso';
 import './App.css';
 
 export function App() {
@@ -34,37 +27,29 @@ export function App() {
 
   const [topics, setTopics] = useState<Topic[]>([]);
   const [selectedTopicId, setSelectedTopicId] = useState<string>('');
-  const [cells, setCells] = useState<TopicCell[]>([]);
 
-  // 描画・回答状態
+  // 描画状態
   const [interactionMode, setInteractionMode] =
     useState<MapInteractionMode>('draw');
   const [draftPolygon, setDraftPolygon] = useState<Polygon | null>(null);
-  const [submittedPolygon, setSubmittedPolygon] = useState<Polygon | null>(null);
-  const [stats, setStats] = useState<ComparisonStats | null>(null);
 
-  // ヒートマップ表示設定（回答前はネタバレ防止で非表示）
-  const [showHeatmap, setShowHeatmap] = useState(false);
-  const [heatmapMode, setHeatmapMode] = useState<HeatmapDisplayMode>('hex');
+  // 地図表示設定
+  const [baseMapId, setBaseMapId] = useState<BaseMapId>('gsi-pale');
+  const [showLandmarks, setShowLandmarks] = useState(true);
 
   // UI 状態・モーダル
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [shareImageUrl, setShareImageUrl] = useState<string | null>(null);
 
   const currentTopic = topics.find((t) => t.id === selectedTopicId) ?? topics[0] ?? null;
-  const activePolygon = submittedPolygon ?? draftPolygon;
+  const currentLandmarks = currentTopic ? getLandmarksForTopic(currentTopic.id) : [];
 
   // 初期ロード：お題一覧取得
-  const loadTopics = useCallback(async (preferredId?: string) => {
+  const loadTopics = useCallback(async () => {
     const list = await topicRepository.listTopics();
     setTopics(list);
     if (list.length > 0) {
-      const targetId =
-        preferredId && list.some((t) => t.id === preferredId)
-          ? preferredId
-          : list[0].id;
-      setSelectedTopicId(targetId);
+      setSelectedTopicId(list[0].id);
     }
   }, []);
 
@@ -72,73 +57,22 @@ export function App() {
     void loadTopics();
   }, [loadTopics]);
 
-  // 選択お題変更時に集計セルを取得し、回答状態をリセット
+  // 選択お題変更時に描画状態をリセット
   useEffect(() => {
     if (!selectedTopicId) return;
-    let cancelled = false;
-
-    const loadCells = async () => {
-      const loadedCells = await topicRepository.getHeatmapCells(selectedTopicId);
-      if (!cancelled) {
-        setCells(loadedCells);
-        setDraftPolygon(null);
-        setSubmittedPolygon(null);
-        setStats(null);
-        setShowHeatmap(false);
-        setInteractionMode('draw');
-        setErrorMessage(null);
-      }
-    };
-
-    void loadCells();
-    return () => {
-      cancelled = true;
-    };
+    setDraftPolygon(null);
+    setInteractionMode('draw');
+    setErrorMessage(null);
+    setShareImageUrl(null);
   }, [selectedTopicId]);
 
   const handlePolygonDrawn = useCallback((poly: Polygon) => {
     setErrorMessage(null);
-    setSubmittedPolygon(null);
-    setStats(null);
     setDraftPolygon(poly);
   }, []);
 
-  const handleSubmitLasso = async () => {
-    if (!currentTopic || !draftPolygon) return;
-    try {
-      setIsSubmitting(true);
-      setErrorMessage(null);
-      const res = await topicRepository.submitLasso(currentTopic.id, draftPolygon);
-      setTopics((prev) =>
-        prev.map((t) => (t.id === res.topic.id ? res.topic : t)),
-      );
-      setCells(res.cells);
-      setSubmittedPolygon(draftPolygon);
-      setDraftPolygon(null);
-      setStats(res.stats);
-      setShowHeatmap(true);
-      // 結果閲覧時は地図を動かして各セルをホバー確認できるように移動モードへ切替
-      setInteractionMode('pan');
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : '送信中にエラーが発生しました。',
-      );
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleRetryDraw = () => {
-    setDraftPolygon(null);
-    setSubmittedPolygon(null);
-    setStats(null);
-    setShowHeatmap(false);
-    setInteractionMode('draw');
-    setErrorMessage(null);
-  };
-
   const handleOpenShare = () => {
-    if (!currentTopic || !stats) return;
+    if (!currentTopic || !draftPolygon) return;
     const mapCanvas = mapHandleRef.current?.getCanvas();
     if (!mapCanvas) {
       setErrorMessage('地図の描画領域を取得できませんでした。');
@@ -149,7 +83,7 @@ export function App() {
       const dataUrl = generateShareImageDataUrl({
         mapCanvas,
         topic: currentTopic,
-        stats,
+        baseMapId,
       });
       setShareImageUrl(dataUrl);
     } catch (err) {
@@ -161,16 +95,6 @@ export function App() {
     }
   };
 
-  const handleResetDemo = async () => {
-    if (!window.confirm('ローカルに保存した回答を初期状態に戻しますか？')) {
-      return;
-    }
-    await topicRepository.resetAll();
-    await loadTopics();
-  };
-
-  const draftAreaLabel = draftPolygon ? formatAreaKm2(calcAreaKm2(draftPolygon)) : null;
-
   return (
     <div className="app-shell">
       {/* 全画面マップ */}
@@ -178,11 +102,14 @@ export function App() {
         <LassoMapCanvas
           ref={mapHandleRef}
           topic={currentTopic}
+          baseMapId={baseMapId}
           interactionMode={interactionMode}
-          heatmapMode={heatmapMode}
-          showHeatmap={showHeatmap}
-          cells={cells}
-          userPolygon={activePolygon}
+          heatmapMode="hex"
+          showHeatmap={false}
+          landmarks={currentLandmarks}
+          showLandmarks={showLandmarks}
+          cells={[]}
+          userPolygon={draftPolygon}
           onPolygonDrawn={handlePolygonDrawn}
         />
       )}
@@ -195,7 +122,7 @@ export function App() {
               <Lasso size={16} />
               Lassomap
             </span>
-            <span className="proto-pill">Local Proto</span>
+            <span className="proto-pill">Standalone</span>
           </div>
 
           <div className="topic-selector-row">
@@ -210,12 +137,37 @@ export function App() {
                   onClick={() => setSelectedTopicId(t.id)}
                 >
                   <span>{t.title.replace(/^あなたが思う/, '')}</span>
-                  <span className="pill-count">{t.submissionCount}</span>
                 </button>
               ))}
             </div>
 
             <div className="header-actions">
+              <div
+                className="basemap-switcher"
+                role="group"
+                aria-label="背景地図の切り替え"
+              >
+                <Layers size={13} className="basemap-icon" />
+                {BASE_MAP_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={baseMapId === opt.id ? 'active' : ''}
+                    onClick={() => setBaseMapId(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className={`btn-ghost-sm ${showLandmarks ? 'active' : ''}`}
+                onClick={() => setShowLandmarks((v) => !v)}
+                title="主要ランドマーク（目印）の表示切替"
+              >
+                <MapPin size={14} />
+                目印
+              </button>
               <button
                 type="button"
                 className="btn-ghost-sm"
@@ -223,14 +175,6 @@ export function App() {
                 title="お題の初期位置へ戻る"
               >
                 <Compass size={15} />
-              </button>
-              <button
-                type="button"
-                className="btn-ghost-sm"
-                onClick={handleResetDemo}
-                title="ローカルデータを初期化"
-              >
-                <Trash2 size={15} />
               </button>
             </div>
           </div>
@@ -241,14 +185,6 @@ export function App() {
             <div className="topic-banner-main">
               <h1>{currentTopic.title}</h1>
               <p>{currentTopic.description}</p>
-            </div>
-            <div className="topic-meta">
-              <span className="meta-chip">
-                累計 <strong>{currentTopic.submissionCount}</strong> 人回答
-              </span>
-              <span className="meta-chip">
-                H3解像度 <strong>{currentTopic.h3Resolution}</strong>
-              </span>
             </div>
           </div>
         )}
@@ -270,186 +206,69 @@ export function App() {
 
       {/* 下部コントロールパネル */}
       <footer className="bottom-overlay">
-        {/* 回答後：統計結果カード */}
-        {stats && currentTopic ? (
-          <div className="result-panel">
-            <div className="result-header">
-              <div>
-                <span className="verdict-badge">{stats.verdictLabel}</span>
-                <div className="result-metrics">
-                  <div className="metric-item">
-                    <span className="metric-label">みんなとの一致度</span>
-                    <span className="metric-value accent">
-                      {stats.agreementRate}%
-                    </span>
-                  </div>
-                  <div className="metric-divider" />
-                  <div className="metric-item">
-                    <span className="metric-label">あなたの囲み面積</span>
-                    <span className="metric-value">
-                      {formatAreaKm2(stats.yourAreaKm2)}
-                    </span>
-                    <span className="metric-sub">
-                      平均の {stats.areaRatio.toFixed(2)}倍（平均{' '}
-                      {formatAreaKm2(stats.averageAreaKm2)}）
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="result-mode-controls">
-                <div className="segmented-control" aria-label="ヒートマップ表示形式">
-                  <button
-                    type="button"
-                    className={heatmapMode === 'hex' ? 'active' : ''}
-                    onClick={() => setHeatmapMode('hex')}
-                  >
-                    <Hexagon size={14} />
-                    六角形
-                  </button>
-                  <button
-                    type="button"
-                    className={heatmapMode === 'smooth' ? 'active' : ''}
-                    onClick={() => setHeatmapMode('smooth')}
-                  >
-                    <Flame size={14} />
-                    なめらか
-                  </button>
-                </div>
-
-                <div className="legend-row">
-                  <span>少ない</span>
-                  <div className="legend-bar" />
-                  <span>多い</span>
-                </div>
-              </div>
+        <div className="draw-panel">
+          <div className="draw-panel-top">
+            <div className="segmented-control" aria-label="地図操作モード">
+              <button
+                type="button"
+                className={interactionMode === 'draw' ? 'active' : ''}
+                onClick={() => setInteractionMode('draw')}
+              >
+                <Lasso size={15} />
+                投げ縄で囲む
+              </button>
+              <button
+                type="button"
+                className={interactionMode === 'pan' ? 'active' : ''}
+                onClick={() => setInteractionMode('pan')}
+              >
+                <Hand size={15} />
+                地図を動かす
+              </button>
             </div>
 
-            <div className="result-actions">
+            <div className="draw-status-text">
+              {draftPolygon ? (
+                <span>囲み完了 — 画像にしてシェアするか、描き直せます</span>
+              ) : interactionMode === 'draw' ? (
+                <span>地図上をドラッグ（なぞる）して範囲を囲ってください</span>
+              ) : (
+                <span>地図の位置やズームを調整したら「投げ縄で囲む」へ戻してください</span>
+              )}
+            </div>
+          </div>
+
+          {draftPolygon && (
+            <div className="draw-panel-actions">
               <button
                 type="button"
                 className="btn btn-primary"
                 onClick={handleOpenShare}
               >
                 <Camera size={18} />
-                結果画像をシェア
+                この範囲を画像でシェア
               </button>
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={handleRetryDraw}
+                onClick={() => {
+                  setDraftPolygon(null);
+                  setInteractionMode('draw');
+                }}
               >
                 <RotateCcw size={16} />
-                もう一度囲う
+                描き直す
               </button>
             </div>
-          </div>
-        ) : (
-          /* 回答前：投げ縄操作バー */
-          <div className="draw-panel">
-            <div className="draw-panel-top">
-              <div className="segmented-control" aria-label="地図操作モード">
-                <button
-                  type="button"
-                  className={interactionMode === 'draw' ? 'active' : ''}
-                  onClick={() => setInteractionMode('draw')}
-                >
-                  <Lasso size={15} />
-                  投げ縄で囲む
-                </button>
-                <button
-                  type="button"
-                  className={interactionMode === 'pan' ? 'active' : ''}
-                  onClick={() => setInteractionMode('pan')}
-                >
-                  <Hand size={15} />
-                  地図を動かす
-                </button>
-              </div>
-
-              <div className="draw-status-text">
-                {draftPolygon ? (
-                  <span>
-                    囲み完了（広さ約 <strong>{draftAreaLabel}</strong>）—
-                    確定して統計を見るか、描き直せます
-                  </span>
-                ) : interactionMode === 'draw' ? (
-                  <span>地図上をドラッグ（なぞる）して範囲を囲ってください</span>
-                ) : (
-                  <span>地図の位置やズームを調整したら「投げ縄で囲む」へ戻してください</span>
-                )}
-              </div>
-            </div>
-
-            <div className="draw-panel-actions">
-              {draftPolygon ? (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={handleSubmitLasso}
-                    disabled={isSubmitting}
-                  >
-                    <Check size={18} />
-                    {isSubmitting ? '集計中...' : 'この範囲で回答してヒートマップを見る'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => {
-                      setDraftPolygon(null);
-                      setInteractionMode('draw');
-                    }}
-                  >
-                    <RotateCcw size={16} />
-                    描き直す
-                  </button>
-                </>
-              ) : (
-                <div className="peek-row">
-                  <button
-                    type="button"
-                    className="btn-link"
-                    onClick={() => setShowHeatmap((v) => !v)}
-                    disabled={!currentTopic || currentTopic.submissionCount === 0}
-                  >
-                    <Eye size={15} />
-                    {showHeatmap
-                      ? 'ヒートマップを隠す'
-                      : '先にみんなのヒートマップを見る'}
-                  </button>
-
-                  {showHeatmap && (
-                    <div className="segmented-control compact">
-                      <button
-                        type="button"
-                        className={heatmapMode === 'hex' ? 'active' : ''}
-                        onClick={() => setHeatmapMode('hex')}
-                      >
-                        六角形
-                      </button>
-                      <button
-                        type="button"
-                        className={heatmapMode === 'smooth' ? 'active' : ''}
-                        onClick={() => setHeatmapMode('smooth')}
-                      >
-                        なめらか
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+          )}
+        </div>
       </footer>
 
       {/* シェア画像モーダル */}
-      {shareImageUrl && currentTopic && stats && (
+      {shareImageUrl && currentTopic && (
         <ShareModal
           imageDataUrl={shareImageUrl}
           topic={currentTopic}
-          stats={stats}
           onClose={() => setShareImageUrl(null)}
         />
       )}

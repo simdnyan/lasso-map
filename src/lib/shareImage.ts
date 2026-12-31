@@ -1,10 +1,22 @@
-import { formatAreaKm2 } from './geo';
-import type { ComparisonStats, Topic } from '../types/lasso';
+import { getBaseMapOption } from './basemaps';
+import type { BaseMapId, Topic } from '../types/lasso';
 
 interface ShareImageOptions {
   mapCanvas: HTMLCanvasElement;
   topic: Topic;
-  stats: ComparisonStats;
+  baseMapId: BaseMapId;
+}
+
+/**
+ * お題タイトル（例：あなたが思う「横浜駅西口」の範囲）を
+ * シェア用タイトル（例：わたしの「横浜駅西口」）へ変換する
+ */
+export function formatShareTitle(topicTitle: string): string {
+  const match = topicTitle.match(/「([^」]+)」/);
+  if (match) {
+    return `わたしの「${match[1]}」`;
+  }
+  return topicTitle;
 }
 
 /**
@@ -28,16 +40,15 @@ function drawRoundedRect(
 }
 
 /**
- * MapLibre の Canvas と統計情報を合成し、SNSシェア用の高解像度PNG DataURLを生成する
+ * MapLibre の Canvas とお題タイトルを合成し、SNSシェア用の高解像度PNG DataURLを生成する
  */
 export function generateShareImageDataUrl(options: ShareImageOptions): string {
-  const { mapCanvas, topic, stats } = options;
+  const { mapCanvas, topic, baseMapId } = options;
 
-  const width = 1200;
-  const height = 800;
-  const headerH = 112;
-  const footerH = 136;
-  const mapH = height - headerH - footerH;
+  const width = 1080;
+  const height = 1080;
+  const headerH = 92;
+  const mapH = height - headerH;
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -51,35 +62,33 @@ export function generateShareImageDataUrl(options: ShareImageOptions): string {
   ctx.fillStyle = '#0f172a';
   ctx.fillRect(0, 0, width, height);
 
-  // 1. ヘッダー描画
+  // 1. ヘッダー描画（タイトル＋ブランドロゴ）
   const headerGrad = ctx.createLinearGradient(0, 0, width, headerH);
   headerGrad.addColorStop(0, '#0f172a');
   headerGrad.addColorStop(1, '#1e293b');
   ctx.fillStyle = headerGrad;
   ctx.fillRect(0, 0, width, headerH);
 
-  // ブランドピル
-  drawRoundedRect(ctx, 36, 24, 152, 34, 17);
-  ctx.fillStyle = '#6366f1';
+  // シェアタイトル：わたしの「$area」
+  const shareTitle = formatShareTitle(topic.title);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '800 34px system-ui, -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(shareTitle, 36, headerH / 2, width - 220);
+
+  // 右上にブランドピル
+  const badgeW = 136;
+  const badgeH = 34;
+  drawRoundedRect(ctx, width - badgeW - 32, (headerH - badgeH) / 2, badgeW, badgeH, 17);
+  ctx.fillStyle = '#ea580c';
   ctx.fill();
   ctx.fillStyle = '#ffffff';
-  ctx.font = '700 18px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('Lassomap', 64, 41);
-
-  // 回答数バッジ
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '600 17px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-  ctx.textAlign = 'right';
-  ctx.fillText(`累計 ${stats.totalSubmissions.toLocaleString()} 人が回答`, width - 36, 41);
+  ctx.font = '700 17px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Lassomap', width - badgeW / 2 - 32, headerH / 2 + 1);
   ctx.textAlign = 'left';
 
-  // お題タイトル
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = '800 30px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-  ctx.fillText(topic.title, 36, 84, width - 72);
-
-  // 2. 地図Canvasを中央トリミング（cover相当）で描画
+  // 2. 地図Canvasを中央トリミング（cover相当）で大きく描画
   const srcW = mapCanvas.width;
   const srcH = mapCanvas.height;
   const srcAspect = srcW / Math.max(1, srcH);
@@ -105,99 +114,15 @@ export function generateShareImageDataUrl(options: ShareImageOptions): string {
   ctx.drawImage(mapCanvas, sx, sy, sw, sh, 0, headerH, width, mapH);
   ctx.restore();
 
-  // 地図上の凡例オーバーレイ（右下）
-  const legendW = 260;
-  const legendH = 66;
-  const legendX = width - legendW - 24;
-  const legendY = headerH + mapH - legendH - 20;
-
-  drawRoundedRect(ctx, legendX, legendY, legendW, legendH, 12);
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
-  ctx.fill();
-
-  ctx.fillStyle = '#e2e8f0';
-  ctx.font = '600 13px system-ui, -apple-system, sans-serif';
-  ctx.fillText('青線：あなたの囲み / 色：みんなの重なり', legendX + 14, legendY + 22);
-
-  const barX = legendX + 14;
-  const barY = legendY + 38;
-  const barW = legendW - 28;
-  const barH = 12;
-  const barGrad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-  barGrad.addColorStop(0, '#38bdf8');
-  barGrad.addColorStop(0.35, '#facc15');
-  barGrad.addColorStop(0.7, '#f97316');
-  barGrad.addColorStop(1, '#ef4444');
-  drawRoundedRect(ctx, barX, barY, barW, barH, 6);
-  ctx.fillStyle = barGrad;
-  ctx.fill();
-
-  // 出典表記（左下）
-  drawRoundedRect(ctx, 18, headerH + mapH - 34, 168, 24, 6);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-  ctx.fill();
-  ctx.fillStyle = '#334155';
+  // 出典表記（左下・ベースマップに応じて動的切替）
+  const creditText = getBaseMapOption(baseMapId).creditLabel;
   ctx.font = '500 12px system-ui, -apple-system, sans-serif';
-  ctx.fillText('地理院タイル（国土地理院）', 26, headerH + mapH - 22);
-
-  // 3. フッター統計エリア
-  const footerY = headerH + mapH;
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(0, footerY, width, footerH);
-
-  // 区切り線
+  const creditW = Math.ceil(ctx.measureText(creditText).width) + 18;
+  drawRoundedRect(ctx, 18, height - 34, creditW, 24, 6);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+  ctx.fill();
   ctx.fillStyle = '#334155';
-  ctx.fillRect(0, footerY, width, 2);
-
-  // 統計カード3枚
-  const cards = [
-    {
-      label: 'みんなとの一致度',
-      value: `${stats.agreementRate}%`,
-      sub: stats.verdictLabel,
-      accent: '#818cf8',
-    },
-    {
-      label: 'あなたが囲った広さ',
-      value: formatAreaKm2(stats.yourAreaKm2),
-      sub: `平均（${formatAreaKm2(stats.averageAreaKm2)}）の ${stats.areaRatio.toFixed(2)}倍`,
-      accent: '#38bdf8',
-    },
-    {
-      label: 'ハッシュタグ',
-      value: '#Lassomap',
-      sub: 'あなたの感覚も囲ってみよう',
-      accent: '#fb923c',
-    },
-  ];
-
-  const cardGap = 20;
-  const padX = 36;
-  const cardW = (width - padX * 2 - cardGap * 2) / 3;
-  const cardH = 96;
-  const cardY = footerY + 20;
-
-  cards.forEach((card, idx) => {
-    const cx = padX + idx * (cardW + cardGap);
-    drawRoundedRect(ctx, cx, cardY, cardW, cardH, 14);
-    ctx.fillStyle = '#1e293b';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '600 14px system-ui, -apple-system, sans-serif';
-    ctx.fillText(card.label, cx + 18, cardY + 24);
-
-    ctx.fillStyle = card.accent;
-    ctx.font = '800 28px system-ui, -apple-system, sans-serif';
-    ctx.fillText(card.value, cx + 18, cardY + 56, cardW - 36);
-
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = '500 13px system-ui, -apple-system, sans-serif';
-    ctx.fillText(card.sub, cx + 18, cardY + 81, cardW - 36);
-  });
+  ctx.fillText(creditText, 27, height - 22);
 
   return canvas.toDataURL('image/png');
 }
@@ -217,14 +142,7 @@ export function downloadDataUrl(dataUrl: string, filename: string): void {
 /**
  * X（Twitter）投稿画面の URL を生成する
  */
-export function buildXShareUrl(topic: Topic, stats: ComparisonStats): string {
-  const text = [
-    `【${topic.title}】を囲ってみた！`,
-    `みんなとの一致度：${stats.agreementRate}%（${stats.verdictLabel}）`,
-    `囲った広さ：${formatAreaKm2(stats.yourAreaKm2)}（平均の${stats.areaRatio.toFixed(2)}倍）`,
-    '#Lassomap',
-  ].join('\n');
-
-  const params = new URLSearchParams({ text });
+export function buildXShareUrl(topic: Topic): string {
+  const params = new URLSearchParams({ text: formatShareTitle(topic.title) });
   return `https://x.com/intent/tweet?${params.toString()}`;
 }
